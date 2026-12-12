@@ -29,6 +29,8 @@ version="${2:-}"
 [ -n "${GITHUB_TOKEN:-}" ] || die "GITHUB_TOKEN is not set (a token that can read GitHub Packages)"
 
 cd "$checkout"
+# CHECKOUT may be relative to where this was called from; the paths below are used after the cd.
+checkout=$(pwd)
 
 # The bundle carries our version, so the Manager sees every rebuild as newer, also for apps
 # patched with an earlier one. Set in the checkout's gradle.properties, which only this build reads.
