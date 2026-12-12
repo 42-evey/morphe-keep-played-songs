@@ -1,0 +1,230 @@
+# Rebuilds upstream's patches with our patch each time upstream publishes a stable release.
+#
+# Every step is a script under scripts/, so each can be run by hand. The channel is the pair
+# CHANNEL and BRANCH below: a pre-release channel following upstream's vX.Y.Z-dev.N tags would be
+# the same jobs with CHANNEL=dev and BRANCH=dev, run from the dev branch, and --prerelease on the
+# GitHub release. The scripts already take the channel or the tag as an argument.
+
+name: Follow upstream
+
+on:
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Upstream tag to build, such as v2.5.0. Empty builds upstream's newest stable release.
+        required: false
+        default: ''
+      force:
+        description: Publish a new build even when this tag and the patch are already published.
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: follow-upstream-main
+  cancel-in-progress: false
+
+env:
+  CHANNEL: stable
+  BRANCH: main
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      tag: ${{ steps.plan.outputs.tag }}
+      version: ${{ steps.plan.outputs.version }}
+      patch_changed: ${{ steps.plan.outputs.patch_changed }}
+      patch: ${{ steps.plan.outputs.patch }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ env.BRANCH }}
+          persist-credentials: false
+
+      - name: Plan
+        id: plan
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_FORCE: ${{ inputs.force }}
+        run: |
+          tag="$INPUT_TAG"
+          if [ -z "$tag" ]; then
+            tag="$(bash scripts/latest-upstream-tag.sh "$CHANNEL")"
+          fi
+          if [ "$CHANNEL" = stable ] && ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::'$tag' is not a stable vX.Y.Z tag, and this is the stable channel"
+            exit 1
+          fi
+          force=()
+          if [ "$INPUT_FORCE" = true ]; then
+            force=(--force)
+          fi
+          bash scripts/plan-release.sh "$tag" "${force[@]}" >>"$GITHUB_OUTPUT"
+
+  build:
+    name: Build ${{ needs.plan.outputs.version }}
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    # Upstream's Gradle build runs here: it gets a token that can only read, and the signing key.
+    permissions:
+      contents: read
+      packages: read
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      PATCH_CHANGED: ${{ needs.plan.outputs.patch_changed }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ env.BRANCH }}
+          persist-credentials: false
+
+      - name: Setup Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Apply the patch to upstream
+        run: bash scripts/prepare-upstream.sh "$TAG"
+
+      - name: Build
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          MORPHE_SIGNING_KEY: ${{ secrets.MORPHE_SIGNING_KEY }}
+        run: bash scripts/build-bundle.sh work/upstream "$VERSION"
+
+      - name: Check the bundle
+        run: |
+          mkdir -p work/out
+          bash scripts/check-bundle.sh "work/upstream/patches/build/libs/patches-$VERSION.mpp" "$VERSION" >work/out/signer.txt
+          cp "work/upstream/patches/build/libs/patches-$VERSION.mpp" work/out/
+
+      - name: Write the release notes
+        run: |
+          bash scripts/write-notes.sh "$TAG" "$PATCH_CHANGED" work/upstream
+          cp work/notes.md work/out/notes.md
+
+      - name: Keep the bundle for publishing
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: bundle
+          path: work/out/
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Keep the list of files the patch did not apply to
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: failure
+          path: work/failed-files.txt
+          if-no-files-found: ignore
+          retention-days: 7
+
+  publish:
+    name: Publish ${{ needs.plan.outputs.version }}
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      PATCH: ${{ needs.plan.outputs.patch }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ env.BRANCH }}
+
+      - name: Fetch the bundle
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: bundle
+          path: work/out
+
+      - name: Record the release in the repository
+        run: |
+          created_at="$(date -u +%Y-%m-%dT%H:%M:%S)"
+          bash scripts/record-release.sh "$VERSION" "$TAG" "$PATCH" work/out/notes.md "$created_at" "$(cat work/out/signer.txt)"
+
+      - name: Sensitive gate
+        run: |
+          bash scripts/sensitive-gate.sh
+          bash scripts/sensitive-gate.sh work/out/notes.md
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            # Left by an earlier run that could not push; its asset is replaced.
+            gh release upload "v$VERSION" "work/out/patches-$VERSION.mpp" --clobber
+          else
+            gh release create "v$VERSION" "work/out/patches-$VERSION.mpp" \
+              --title "v$VERSION" --notes-file work/out/notes.md --target "$BRANCH"
+          fi
+
+      - name: Commit and push
+        run: |
+          . ./source.env
+          git add -A -- CHANGELOG.md patches-bundle.json "$BUNDLE_DIR"
+          git -c user.name="$COMMIT_NAME" -c user.email="$COMMIT_EMAIL" \
+            commit -m "chore: Publish v$VERSION, built from upstream $TAG"
+          git push origin "HEAD:$BRANCH"
+
+  report:
+    name: Report a broken build
+    needs: [plan, build]
+    if: always() && needs.build.result == 'failure'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Fetch the list of files the patch did not apply to
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: failure
+          path: failure
+
+      - name: Open an issue unless one is open
+        run: |
+          open="$(gh issue list --state open --search 'in:title "breaks the build"' --json number --jq length)"
+          if [ "$open" != 0 ]; then
+            echo "An issue about a broken build is already open; not opening another."
+          else
+            {
+              echo "The scheduled build could not publish a bundle for upstream release $TAG."
+              echo
+              if [ -s failure/failed-files.txt ]; then
+                echo "The patch did not apply to these files:"
+                echo
+                sed 's/^/- /' failure/failed-files.txt
+              else
+                echo "The patch applied; the build or the check of the bundle failed."
+              fi
+              echo
+              echo "Run: $RUN_URL"
+            } >issue.md
+            gh issue create --title "Upstream $TAG breaks the build" --body-file issue.md
+          fi
+          exit 1

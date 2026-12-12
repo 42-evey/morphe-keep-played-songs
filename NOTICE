@@ -1,0 +1,65 @@
+Keep Played Songs Patches
+=========================
+
+This repository publishes a modified build of Morphe Patches,
+https://github.com/MorpheApp/morphe-patches. It is not made, endorsed or
+supported by the Morphe project. Report problems with these builds here,
+not to the Morphe project.
+
+What is upstream's
+------------------
+
+Everything in the published bundles except the change listed below: the
+patches, the extensions and the build are the work of the Morphe project and
+its contributors, licensed under the GNU General Public License version 3 with
+the additional terms of upstream's NOTICE, which is reproduced in full below.
+
+What is ours
+------------
+
+- music-keep/keep-played-songs.patch: the patch "Keep played songs" for
+  YouTube Music, with its setting, its strings and a test.
+- The scripts, the workflow and the documentation of this repository.
+
+Both are licensed under the GNU General Public License version 3, see LICENSE.
+
+How the builds are marked as modified
+-------------------------------------
+
+Each published bundle is an upstream release with the patch above applied.
+It carries its own name ("Keep Played Songs Patches") and its own version
+(upstream's version with one more number, such as 2.5.0.1), and its release
+notes name the upstream release it is built from.
+
+Upstream's NOTICE, as it ships with Morphe Patches
+--------------------------------------------------
+
+Morphe NOTICE
+
+https://github.com/MorpheApp/morphe-patches
+
+=============
+
+GPLv3 Section 7b: Preservation of User Notices
+
+All derivative works (source code and binaries) must include this
+NOTICE text and provide it to the software user.
+
+Portions of this software are provided "AS IS" by the Morphe software project.
+Any express or implied warranties, including the implied warranties of
+merchantability and fitness for a particular purpose, are disclaimed.
+
+
+GPLv3 Section 7c: Prohibiting Misrepresentation of Origin
+
+You are prohibited from misrepresenting the origin of the Program,
+and modified versions of the Program must be identified and marked in
+reasonable ways as different from the original version so as not to cause
+confusion regarding their origin.
+
+
+GPLv3 Section 7e: Declining Grant of Trademark Rights
+
+This License does not grant any rights or permission under trademark law
+to use the name "Morphe" or any of the Program's trade names, trademarks,
+service marks, or logos.
