@@ -1,0 +1,4 @@
+# Written by the release job: what the published bundle was built from.
+tag=v2.5.0
+patch=ca71c6e2ac3134634eea21bcac0f2674b923ae6e
+version=2.5.0.1
