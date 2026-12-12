@@ -45,6 +45,16 @@ else
     log "building $version, unsigned (MORPHE_SIGNING_KEY is not set)"
 fi
 
+# Gradle reports a registry that refuses the token as "plugin was not found", which hides the
+# cause. So ask the registry for upstream's build plugin first and say what it answered.
+plugin=$(sed -n -E 's/.*id\("app\.morphe\.patches"\) version "([^"]+)".*/\1/p' settings.gradle.kts | head -n 1)
+[ -n "$plugin" ] || die "upstream's settings.gradle.kts names no app.morphe.patches plugin version"
+marker="app/morphe/patches/app.morphe.patches.gradle.plugin/$plugin/app.morphe.patches.gradle.plugin-$plugin.pom"
+answer=$(curl -s -o /dev/null -w '%{http_code}' -L -u "$GITHUB_ACTOR:$GITHUB_TOKEN" \
+    "https://maven.pkg.github.com/MorpheApp/registry/$marker" || true)
+[ "$answer" = 200 ] || die "the package registry answered HTTP $answer for build plugin $plugin (GITHUB_TOKEN cannot read it, or the version is not published)"
+log "the package registry has build plugin $plugin"
+
 ./gradlew --no-daemon --stacktrace :patches:buildAndroid -PpatchesName="$BUNDLE_NAME" >&2
 
 bundle="$checkout/patches/build/libs/patches-$version.mpp"
